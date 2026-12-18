@@ -19,7 +19,6 @@ class DemoFixtureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=parent) as directory:
             root = Path(directory)
             (root / 'fixtures' / name).mkdir(parents=True)
-            toolchain = root / 'toolchain'
             assets = root / 'assets'
             executable = root / 'bin/fixture-cli'
             calls = []
@@ -32,15 +31,15 @@ class DemoFixtureTests(unittest.TestCase):
                     Path(kwargs['env']['GITHUB_OUTPUT']).write_text(
                         f'demo_assets={assets}\ndemo_executable={executable}\n')
                     return subprocess.CompletedProcess(command, build_status)
-                self.assertEqual(command, ['node', str(toolchain / 'src/cli.ts'), 'terminal', 'check',
-                                          '--recording-only', '--assets', str(assets),
+                self.assertEqual(command, [sys.executable, str(root / 'scripts/check-demo.py'),
+                                          '--assets', str(assets),
                                           '--executable', str(executable)])
                 return subprocess.CompletedProcess(command, status, output.replace('{assets}', str(assets)))
 
             failure = fixtures.CASES[name][1] if name in fixtures.CASES else None
             with patch.object(fixtures, 'ROOT', root), patch.object(fixtures.subprocess, 'run', side_effect=run), \
                     contextlib.redirect_stdout(io.StringIO()):
-                fixtures.exercise(name, 'demo', failure=failure, toolchain=toolchain)
+                fixtures.exercise(name, 'demo', failure=failure)
             self.assertEqual(len(calls), 2)
 
     def test_matching_demo_passes(self):
@@ -63,12 +62,6 @@ class DemoFixtureTests(unittest.TestCase):
     def test_build_failure_cannot_count_as_drift(self):
         with self.assertRaisesRegex(ValueError, 'demo-drift/demo build unexpectedly failed'):
             self.exercise('demo-drift', 1, '', build_status=1)
-
-    def test_demo_requires_an_installed_toolchain(self):
-        process = subprocess.run([sys.executable, str(ROOT / 'scripts/test-fixtures.py'), 'demo'],
-                                 capture_output=True, text=True, timeout=10)
-        self.assertEqual(process.returncode, 2)
-        self.assertIn('demo requires --toolchain with src/cli.ts', process.stderr)
 
 
 class CommandFixtureTests(unittest.TestCase):

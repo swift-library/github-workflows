@@ -4,23 +4,24 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shlex
 import subprocess
 import sys
 import tempfile
+from urllib.parse import urlsplit
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import github_env
 
 
 BLOCK = re.compile(r"<!-- template-composition -->\s*```json\n(.*?)\n```", re.S)
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
-RELEASE = re.compile(r"v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
+RELEASE = re.compile(r"v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
 PLACEHOLDER = re.compile(r"\{([a-z]+)\}")
 PLACEHOLDERS = frozenset({"template", "output", "declaration"})
-GITHUB_URL = re.compile(
-    r"(?:https://github\.com/|ssh://git@github\.com/|git@github\.com:)"
-    r"(?P<repository>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?"
-)
 
 
 class PublishError(Exception):
@@ -102,8 +103,8 @@ def load_composition(root):
     return value
 
 
-def run(arguments, *, cwd=None):
-    result = subprocess.run(arguments, cwd=cwd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+def run(arguments, *, cwd=None, env=None):
+    result = subprocess.run(arguments, cwd=cwd, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
     if result.returncode:
         raise PublishError(f"{shlex.join(map(str, arguments))} exited {result.returncode}: {result.stderr.strip()}")
     return result.stdout
@@ -113,19 +114,27 @@ def git(*arguments, cwd=None):
     return run(["git", *arguments], cwd=cwd)
 
 
-def gh(*arguments):
-    return run(["gh", *arguments])
+def gh(*arguments, server_url=None):
+    base = dict(os.environ)
+    if server_url:
+        base["GITHUB_SERVER_URL"] = server_url
+    return run(["gh", *arguments], env=github_env.gh_env(base))
 
 
-def source_url(repository):
-    return f"https://github.com/{repository}.git"
+def source_url(repository, *, server_url=None, source_map=None):
+    if source_map and repository in source_map:
+        return source_map[repository]
+    base = (server_url or github_env.server_url()).rstrip("/")
+    return f"{base}/{repository}.git"
 
 
 def latest_release(url):
-    """Return the highest vMAJOR.MINOR.PATCH tag and the commit it names."""
+    """Return the highest [v]MAJOR.MINOR.PATCH tag and the commit it names."""
     commits = {}
-    for line in git("ls-remote", "--tags", url, "refs/tags/v*").splitlines():
+    for line in git("ls-remote", "--tags", url).splitlines():
         commit, _, ref = line.partition("\t")
+        if not ref.startswith("refs/tags/"):
+            continue
         name = ref.removeprefix("refs/tags/")
         peeled = name.endswith("^{}")
         name = name.removesuffix("^{}")
@@ -133,8 +142,14 @@ def latest_release(url):
         if RELEASE.fullmatch(name) and (peeled or name not in commits):
             commits[name] = commit
     if not commits:
-        raise PublishError(f"{url}: no vMAJOR.MINOR.PATCH release tag")
-    tag = max(commits, key=lambda name: tuple(map(int, RELEASE.fullmatch(name).groups())))
+        raise PublishError(f"{url}: no [v]MAJOR.MINOR.PATCH release tag")
+    by_version = {}
+    for name in commits:
+        key = tuple(map(int, RELEASE.fullmatch(name).groups()))
+        if key in by_version:
+            raise PublishError(f"{url}: ambiguous release tags {by_version[key]!r} and {name!r} for the same version")
+        by_version[key] = name
+    tag = by_version[max(by_version)]
     return tag, commits[tag]
 
 
@@ -226,14 +241,25 @@ def require_current(checkout):
         raise PublishError(f"{checkout}: HEAD {head} is not origin's {branch} head {commit}")
 
 
-def require_origin(checkout, repository):
-    """Require every URL origin fetches from or pushes to, after rewriting, to be the template on GitHub."""
+def host_url_pattern(server_url=None):
+    host = re.escape(urlsplit((server_url or github_env.server_url()).rstrip("/")).netloc)
+    return re.compile(
+        rf"(?:https://{host}/|ssh://git@{host}/|git@{host}:)"
+        r"(?P<repository>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?"
+    )
+
+
+def require_origin(checkout, repository, *, server_url=None):
+    """Require every URL origin fetches from or pushes to, after rewriting, to be the template on the target host."""
+    base = (server_url or github_env.server_url()).rstrip("/")
+    host = urlsplit(base).netloc
+    pattern = host_url_pattern(base)
     urls = (git("remote", "get-url", "--all", "origin", cwd=checkout).splitlines()
             + git("remote", "get-url", "--push", "--all", "origin", cwd=checkout).splitlines())
     for url in urls:
-        match = GITHUB_URL.fullmatch(url)
+        match = pattern.fullmatch(url)
         if match is None or match["repository"].lower() != repository.lower():
-            raise PublishError(f"{checkout}: origin uses {url}, which is not github.com/{repository}")
+            raise PublishError(f"{checkout}: origin uses {url}, which is not {host}/{repository}")
 
 
 def publication_branch(declaration_commit, sources):
@@ -283,7 +309,7 @@ def pull_request_text(sources, declaration_commit, changed):
     return title, body
 
 
-def pull_request(template, repository, base, branch, title, body):
+def pull_request(template, repository, base, branch, title, body, *, server_url=None):
     head = git("rev-parse", "HEAD", cwd=template).strip()
     try:
         git("push", "--quiet", "origin", f"HEAD:refs/heads/{branch}", cwd=template)
@@ -291,32 +317,46 @@ def pull_request(template, repository, base, branch, title, body):
         raise PublishError(f"{error}\n{start_over(template, base, branch, local=True, remote=False)}") from error
     try:
         url = gh("pr", "create", "-R", repository, "--base", base, "--head", branch,
-                 "--title", title, "--body", body).strip()
+                 "--title", title, "--body", body, server_url=server_url).strip()
     except PublishError as error:
         raise PublishError(f"{error}\n{start_over(template, base, branch, local=True, remote=True)}") from error
     print(url)
-    if gh("api", f"repos/{repository}", "--jq", ".allow_auto_merge").strip() != "true":
+    if gh("api", f"repos/{repository}", "--jq", ".allow_auto_merge", server_url=server_url).strip() != "true":
         print(f"auto-merge is disabled for {repository}; merge after the required checks pass")
         return
     try:
-        gh("pr", "merge", url, "--auto", "--squash", "--body", "", "--match-head-commit", head)
+        gh("pr", "merge", url, "--auto", "--squash", "--body", "", "--match-head-commit", head, server_url=server_url)
     except PublishError as error:
         raise PublishError(f"{error}\n{url} is open; merge it after the required checks pass") from error
     print("auto-merge requested")
 
 
-def publish(declaration, template, *, write_only=False):
+def parse_source_map(entries):
+    mapping = {}
+    for entry in entries or ():
+        repo, sep, target = entry.partition("=")
+        if not sep or not REPOSITORY.fullmatch(repo) or not target:
+            raise PublishError(f"invalid --source-map {entry!r}; expected owner/repo=url-or-path")
+        mapping[repo] = target
+    return mapping
+
+
+def publish(declaration, template, *, write_only=False, server_url=None, source_map=None):
     composition = load_composition(declaration)
     repository = composition["template"]
     generators = composition["generators"]
     require_clean(declaration)
     require_clean(template)
-    require_origin(template, repository)
+    require_origin(template, repository, server_url=server_url)
     if not write_only:
         require_current(declaration)
     declaration_commit = git("rev-parse", "HEAD", cwd=declaration).strip()
     # Every generator from one repository runs from that repository's single release.
-    sources = {name: latest_release(source_url(name)) for name in dict.fromkeys(g["repository"] for g in generators)}
+    urls = {
+        name: source_url(name, server_url=server_url, source_map=source_map)
+        for name in dict.fromkeys(g["repository"] for g in generators)
+    }
+    sources = {name: latest_release(url) for name, url in urls.items()}
     for name, (tag, commit) in sources.items():
         print(f"{name} {tag} {commit}")
     if not write_only:
@@ -334,7 +374,7 @@ def publish(declaration, template, *, write_only=False):
         root = Path(temporary)
         checkouts = {name: root / f"source-{index}" for index, name in enumerate(sources)}
         for name, checkout in checkouts.items():
-            fetch_release(source_url(name), *sources[name], checkout)
+            fetch_release(urls[name], *sources[name], checkout)
         outputs = []
         for index, generator in enumerate(generators):
             output = root / f"output-{index}"
@@ -360,9 +400,13 @@ def publish(declaration, template, *, write_only=False):
     title, body = pull_request_text(sources, declaration_commit, changed)
     git("switch", "--quiet", "-c", branch, cwd=template)
     git("add", "--", *[path for paths in changed.values() for path in paths], cwd=template)
-    git("commit", "--quiet", "-S", "-m", title, "-m",
+    sign_args = []
+    if subprocess.run(["git", "config", "--get", "user.signingkey"], cwd=template,
+                      capture_output=True, stdin=subprocess.DEVNULL).returncode == 0:
+        sign_args = ["-S"]
+    git("commit", "--quiet", *sign_args, "-m", title, "-m",
         "\n".join(f"{name} {tag} {commit}" for name, (tag, commit) in sources.items()), cwd=template)
-    pull_request(template, repository, base, branch, title, body)
+    pull_request(template, repository, base, branch, title, body, server_url=server_url)
     return 0
 
 
@@ -377,9 +421,23 @@ def main(argv=None):
         "--write-only", action="store_true",
         help="write the generated files into the template checkout without a commit or pull request",
     )
+    parser.add_argument(
+        "--server-url",
+        help="GitHub server URL (defaults to GITHUB_SERVER_URL or https://github.com)",
+    )
+    parser.add_argument(
+        "--source-map", action="append", default=[],
+        help="override a producer repository URL with a local path or alternate URL (owner/repo=target)",
+    )
     args = parser.parse_args(argv)
     try:
-        return publish(args.declaration, args.template, write_only=args.write_only)
+        return publish(
+            args.declaration,
+            args.template,
+            write_only=args.write_only,
+            server_url=args.server_url,
+            source_map=parse_source_map(args.source_map),
+        )
     except (PublishError, OSError) as error:
         print(f"publish-template: {error}", file=sys.stderr)
         return 1

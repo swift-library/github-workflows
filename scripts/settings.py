@@ -5,6 +5,10 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import github_env
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -100,7 +104,8 @@ def api(path, *, paginate=False):
     if paginate:
         command += ["--paginate", "--slurp"]
     try:
-        result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=120)
+        result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=120,
+                                env=github_env.gh_env())
     except (OSError, subprocess.SubprocessError):
         raise Unavailable(f"GET {path}: request unavailable") from None
     if result.returncode:

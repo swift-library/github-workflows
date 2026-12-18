@@ -9,6 +9,9 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import github_env
+
 
 TYPES = "build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test"
 SUBJECT = re.compile(rf"(?:{TYPES})(?:\([^()\r\n]+\))?!?: \S[^\r\n]*")
@@ -18,7 +21,6 @@ ATTRIBUTION = re.compile(
 )
 CONFLICT = re.compile(r"^(?:<{7}(?: |$)|={7}$|>{7}(?: |$)|\|{7}(?: |$))")
 ZERO = "0" * 40
-OWNER_EMAIL = "10173746+showxu@users.noreply.github.com"
 PRIVATE_PATH = re.compile(r"/(?:Users|home)/[^/\s]+/|[.]workspace/")
 PRODUCT = re.compile(r"\b(ChatGPT|Codex|Cursor|Claude)\b", re.I)
 PRODUCT_TERMS = frozenset({"chatgpt", "codex", "cursor", "claude"})
@@ -27,6 +29,15 @@ TOOL_ATTRIBUTION = re.compile(r"Generated" r" with|cursor\.com|anthropic\.com|cl
 # instruction units under .agent/instructions/ are tracked repository guidance.
 AGENT_STATE_FILES = {".agent/agents.yaml", ".agent/agents.resolved"}
 AGENT_INSTRUCTIONS = ".agent/instructions/"
+PRODUCT_TERM_EXEMPT_PREFIXES = (
+    "skills/",
+    "plugins/",
+    ".agent/",
+    ".agents/",
+    ".claude-plugin/",
+    ".codex/",
+    ".cursor-plugin/",
+)
 
 
 def private_execution_file(file):
@@ -40,12 +51,35 @@ def private_execution_file(file):
             or file.name == "PLANS.md" or file.name.endswith(".plan.md"))
 
 
-def content_findings(path, number, text, allow_terms):
+def allows_product_terms(file):
+    """Documentation, skills and agent configuration may mention AI product names."""
+    name = file.as_posix()
+    if name in AGENT_STATE_FILES:
+        return True
+    if file.suffix.lower() in {".md", ".markdown"}:
+        return True
+    return any(name.startswith(prefix) for prefix in PRODUCT_TERM_EXEMPT_PREFIXES)
+
+
+def parse_forbidden_hosts(raw):
+    hosts = []
+    for token in re.split(r"[\s,]+", raw or ""):
+        cleaned = token.strip().lower()
+        if cleaned:
+            hosts.append(cleaned)
+    return tuple(dict.fromkeys(hosts))
+
+
+def content_findings(path, number, text, allow_terms, *, forbidden_hosts=()):
     reasons = []
     if TOOL_ATTRIBUTION.search(text):
         reasons.append("tool attribution")
     if PRIVATE_PATH.search(text):
         reasons.append("private execution path")
+    lowered = text.lower()
+    leaked = [host for host in forbidden_hosts if host in lowered]
+    if leaked:
+        reasons.append("forbidden host reference: " + ", ".join(leaked))
     terms = sorted({match.group() for match in PRODUCT.finditer(text)
                     if match.group().lower() not in allow_terms})
     if terms:
@@ -56,15 +90,19 @@ def content_findings(path, number, text, allow_terms):
 def commit_findings(sha, record):
     commit = record["commit"]
     findings = []
-    if commit["committer"]["email"].lower() not in {OWNER_EMAIL, "noreply@github.com"}:
-        findings.append(f"{sha}: unexpected committer identity")
     if not commit.get("verification", {}).get("verified", False):
         findings.append(f"{sha}: commit is not Verified by GitHub")
     return findings
 
 
 def api_commit(repository, sha):
-    return json.loads(subprocess.check_output(["gh", "api", f"repos/{repository}/commits/{sha}"], text=True))
+    return json.loads(
+        subprocess.check_output(
+            ["gh", "api", f"repos/{repository}/commits/{sha}"],
+            text=True,
+            env=github_env.gh_env(),
+        )
+    )
 
 
 def git(*arguments):
@@ -95,7 +133,8 @@ def push_base(event):
                 # Checkout removes its credentials; scope authentication to
                 # this fetch without persisting the token in Git config.
                 credential = base64.b64encode(("x-access-token:" + token).encode()).decode("ascii")
-                options = ["-c", "http.https://github.com/.extraheader=AUTHORIZATION: basic " + credential]
+                server = github_env.server_url()
+                options = ["-c", f"http.{server}/.extraheader=AUTHORIZATION: basic " + credential]
             git_succeeds(*options, "fetch", "--no-tags", "origin", before)
         if git_succeeds("cat-file", "-e", before + "^{commit}"):
             # before..after excludes shared history even after a force push.
@@ -103,17 +142,19 @@ def push_base(event):
     return None
 
 
-def message_findings(label, message):
+def message_findings(label, message, *, allow_terms=frozenset(), forbidden_hosts=(), check_content=False):
     subject = message.split("\n", 1)[0]
     findings = []
     if not SUBJECT.fullmatch(subject) or subject != subject.rstrip():
         findings.append(f"{label}: expected a Conventional Commit subject ({TYPES})")
     if any(ATTRIBUTION.search(line) for line in message.split("\n")):
         findings.append(f"{label}: forbidden attribution trailer")
+    if check_content:
+        findings.extend(content_findings(label, 1, subject, allow_terms, forbidden_hosts=forbidden_hosts))
     return findings
 
 
-def added_findings(patch, *, trailing_blank_start=None, allow_terms=frozenset()):
+def added_findings(patch, *, trailing_blank_start=None, allow_terms=frozenset(), forbidden_hosts=()):
     """Inspect hunk additions, including additions whose text starts with '++'."""
     findings = []
     path = "diff"
@@ -135,7 +176,7 @@ def added_findings(patch, *, trailing_blank_start=None, allow_terms=frozenset())
                 findings.append(f"{path}:{number}: conflict marker")
             if ATTRIBUTION.search(content):
                 findings.append(f"{path}:{number}: forbidden attribution trailer")
-            findings.extend(content_findings(path, number, content, allow_terms))
+            findings.extend(content_findings(path, number, content, allow_terms, forbidden_hosts=forbidden_hosts))
             number += 1
         elif number is not None and line.startswith(" "):
             number += 1
@@ -161,7 +202,7 @@ def source_range(event, event_name):
     return base, head
 
 
-def check(event, event_name, *, allow_terms=frozenset(), verify_commits=False):
+def check(event, event_name, *, allow_terms=frozenset(), verify_commits=False, forbidden_hosts=()):
     if event_name == "push" and event.get("deleted"):
         print("::notice::Policy skipped branch deletion push")
         return []
@@ -172,7 +213,7 @@ def check(event, event_name, *, allow_terms=frozenset(), verify_commits=False):
         if "\n" in title or "\r" in title:
             findings.append("PR title: expected a single line")
         findings.extend(message_findings("PR title", title))
-        findings.extend(content_findings("PR title", 1, title, allow_terms))
+        findings.extend(content_findings("PR title", 1, title, allow_terms, forbidden_hosts=forbidden_hosts))
         comparison = git("merge-base", base, head).strip()
     elif event_name == "push" and base is None:
         parents = git("rev-list", "--parents", "-n", "1", head).split()
@@ -188,7 +229,7 @@ def check(event, event_name, *, allow_terms=frozenset(), verify_commits=False):
     if event_name == "pull_request":
         # Members squash-merge with the PR title as the subject and an empty
         # body, so pull-request commits never reach the default branch. The
-        # default-branch push checks the squash commit's message and identity.
+        # default-branch push checks the squash commit's message.
         commits = []
     else:
         commits = [head] if base is None else git("rev-list", "--reverse", base + ".." + head).splitlines()
@@ -203,7 +244,8 @@ def check(event, event_name, *, allow_terms=frozenset(), verify_commits=False):
         ).decode("utf-8", errors="replace")
         if verify_commits:
             findings.extend(commit_findings(commit, api_commit(event["repository"]["full_name"], commit)))
-        findings.extend(message_findings(commit, message))
+        findings.extend(message_findings(commit, message, allow_terms=allow_terms,
+                                         forbidden_hosts=forbidden_hosts, check_content=True))
     if comparison is None:
         # Dispatch supplies a selected commit but no new-change range.
         return findings
@@ -226,16 +268,26 @@ def check(event, event_name, *, allow_terms=frozenset(), verify_commits=False):
             trailing_blank_start -= 1
         patch = git("--literal-pathspecs", "diff", "--text", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames",
                     "--unified=0", comparison, head, "--", path)
-        terms = allow_terms | PRODUCT_TERMS if file.as_posix() in AGENT_STATE_FILES else allow_terms
-        findings.extend(added_findings(patch, trailing_blank_start=trailing_blank_start, allow_terms=terms))
+        terms = allow_terms | PRODUCT_TERMS if allows_product_terms(file) else allow_terms
+        findings.extend(added_findings(
+            patch,
+            trailing_blank_start=trailing_blank_start,
+            allow_terms=terms,
+            forbidden_hosts=forbidden_hosts,
+        ))
     return findings
 
 
 def main():
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
-    findings = check(event, os.environ["GITHUB_EVENT_NAME"],
-                     allow_terms={term.strip().lower() for term in os.environ.get("ALLOW_TERMS", "").splitlines() if term.strip()},
-                     verify_commits=True)
+    verify = os.environ.get("REQUIRE_VERIFIED_COMMITS", "false").strip().lower() == "true"
+    findings = check(
+        event,
+        os.environ["GITHUB_EVENT_NAME"],
+        allow_terms={term.strip().lower() for term in os.environ.get("ALLOW_TERMS", "").splitlines() if term.strip()},
+        verify_commits=verify,
+        forbidden_hosts=parse_forbidden_hosts(os.environ.get("FORBIDDEN_HOSTS", "")),
+    )
     # Avoid interpreting source-controlled text as workflow commands.
     for finding in findings:
         print("FAIL " + finding.replace("\n", " | "))

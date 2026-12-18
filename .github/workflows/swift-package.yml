@@ -1,6 +1,11 @@
 name: Swift package
 on:
-  workflow_call: {}
+  workflow_call:
+    inputs:
+      full_validation:
+        description: Force all declared validation jobs regardless of changed paths
+        type: boolean
+        default: false
 permissions: {}
 jobs:
   configure:
@@ -13,20 +18,28 @@ jobs:
       minimum: ${{ steps.configuration.outputs.minimum }}
       execution: ${{ steps.configuration.outputs.execution }}
       declared: ${{ steps.configuration.outputs.declared }}
+      selected: ${{ steps.configuration.outputs.selected }}
       compiler: ${{ steps.configuration.outputs.compiler }}
       compiler_declared: ${{ steps.configuration.outputs.compiler_declared }}
+      compiler_selected: ${{ steps.configuration.outputs.compiler_selected }}
       format: ${{ steps.configuration.outputs.format }}
       format_declared: ${{ steps.configuration.outputs.format_declared }}
+      format_selected: ${{ steps.configuration.outputs.format_selected }}
       linux: ${{ steps.configuration.outputs.linux }}
       linux_declared: ${{ steps.configuration.outputs.linux_declared }}
+      linux_selected: ${{ steps.configuration.outputs.linux_selected }}
       apple: ${{ steps.configuration.outputs.apple }}
       apple_declared: ${{ steps.configuration.outputs.apple_declared }}
+      apple_selected: ${{ steps.configuration.outputs.apple_selected }}
       docs: ${{ steps.configuration.outputs.docs }}
       docs_declared: ${{ steps.configuration.outputs.docs_declared }}
+      docs_selected: ${{ steps.configuration.outputs.docs_selected }}
       demo: ${{ steps.configuration.outputs.demo }}
       demo_declared: ${{ steps.configuration.outputs.demo_declared }}
+      demo_selected: ${{ steps.configuration.outputs.demo_selected }}
       commands: ${{ steps.configuration.outputs.commands }}
       commands_declared: ${{ steps.configuration.outputs.commands_declared }}
+      commands_selected: ${{ steps.configuration.outputs.commands_selected }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -46,9 +59,14 @@ jobs:
         .shared/.build/venv/bin/python -m pip install --disable-pip-version-check --no-cache-dir -r .shared/requirements.txt
         echo "$GITHUB_WORKSPACE/.shared/.build/venv/bin" >> "$GITHUB_PATH"
     - id: configuration
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_ENTERPRISE_TOKEN: ${{ github.token }}
+        FULL_VALIDATION: ${{ inputs.full_validation }}
       run: python3 .shared/scripts/swift_package_config.py --root member --github-output "$GITHUB_OUTPUT"
   compiler:
     needs: configure
+    if: needs.configure.outputs.compiler_selected == 'true'
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -101,6 +119,7 @@ jobs:
 
   format:
     needs: configure
+    if: needs.configure.outputs.format_selected == 'true'
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -168,7 +187,7 @@ jobs:
       env:
         ENTRY: ${{ toJSON(matrix) }}
       run: python3 .shared/scripts/run-validation.py linux --root member --entry "$ENTRY"
-    if: needs.configure.outputs.linux_declared == 'true'
+    if: needs.configure.outputs.linux_selected == 'true'
   apple:
     needs: configure
     runs-on: ${{ matrix.runner }}
@@ -206,7 +225,7 @@ jobs:
       env:
         ENTRY: ${{ toJSON(matrix) }}
       run: python3 .shared/scripts/run-validation.py apple --root member --entry "$ENTRY"
-    if: needs.configure.outputs.apple_declared == 'true'
+    if: needs.configure.outputs.apple_selected == 'true'
   docs:
     needs: configure
     runs-on: ${{ matrix.runner }}
@@ -244,7 +263,7 @@ jobs:
       env:
         ENTRY: ${{ toJSON(matrix) }}
       run: python3 .shared/scripts/run-validation.py docs --root member --entry "$ENTRY"
-    if: needs.configure.outputs.docs_declared == 'true'
+    if: needs.configure.outputs.docs_selected == 'true'
   demo:
     needs: configure
     runs-on: ${{ matrix.runner }}
@@ -282,14 +301,12 @@ jobs:
       env:
         ENTRY: ${{ toJSON(matrix) }}
       run: python3 .shared/scripts/run-validation.py demo --root member --entry "$ENTRY"
-    - uses: showxu/skills/skills/github-readme-design/scripts@db02bcb24426f4add0393444f868f1bffdf06f9d
-      with:
-        asset: terminal
-        command: check
-        recording-only: true
-        assets: ${{ steps.validation.outputs.demo_assets }}
-        executable: ${{ steps.validation.outputs.demo_executable }}
-        artifact-dir: ${{ runner.temp }}/demo-recording/${{ strategy.job-index }}
+    - name: Check demo recording
+      env:
+        DEMO_ASSETS: ${{ steps.validation.outputs.demo_assets }}
+        DEMO_EXECUTABLE: ${{ steps.validation.outputs.demo_executable }}
+        DEMO_ARTIFACT_DIR: ${{ runner.temp }}/demo-recording/${{ strategy.job-index }}
+      run: python3 .shared/scripts/check-demo.py --assets "$DEMO_ASSETS" --executable "$DEMO_EXECUTABLE" --artifact-dir "$DEMO_ARTIFACT_DIR"
     - name: Upload regenerated recording
       if: failure()
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -298,7 +315,7 @@ jobs:
         path: ${{ runner.temp }}/demo-recording/${{ strategy.job-index }}/recording.json
         retention-days: 7
         if-no-files-found: ignore
-    if: needs.configure.outputs.demo_declared == 'true'
+    if: needs.configure.outputs.demo_selected == 'true'
   commands:
     needs: configure
     runs-on: ${{ matrix.runner }}
@@ -336,7 +353,7 @@ jobs:
       env:
         ENTRY: ${{ toJSON(matrix) }}
       run: python3 .shared/scripts/run-validation.py commands --root member --entry "$ENTRY"
-    if: needs.configure.outputs.commands_declared == 'true'
+    if: needs.configure.outputs.commands_selected == 'true'
   result:
     timeout-minutes: 45
     needs:
@@ -366,8 +383,10 @@ jobs:
     - env:
         NEEDS: ${{ toJSON(needs) }}
         GH_TOKEN: ${{ github.token }}
+        GH_ENTERPRISE_TOKEN: ${{ github.token }}
         MINIMUM_SWIFT: ${{ needs.configure.outputs.minimum }}
         COMPILERS: ${{ needs.configure.outputs.compiler }}
         EXECUTION: ${{ needs.configure.outputs.execution }}
         DECLARED: ${{ needs.configure.outputs.declared }}
+        SELECTED: ${{ needs.configure.outputs.selected }}
       run: python3 .shared/scripts/check-result.py

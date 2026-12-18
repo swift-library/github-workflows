@@ -414,3 +414,96 @@ class ToolchainTests(unittest.TestCase):
                 result.verify_minimum(changed, ['oldest', 'latest'], '6.0')
         with self.assertRaises(ValueError):
             result.verify_minimum(reports, ['oldest', 'latest'], '6.0.2')
+
+
+class PathSelectionTests(unittest.TestCase):
+    def setUp(self):
+        self.declared = ['compiler', 'format', 'linux', 'apple', 'docs', 'demo', 'commands']
+
+    def test_doc_only_change_skips_all_build_and_test_jobs(self):
+        selected, reason = config.select_jobs(
+            self.declared,
+            changed_paths=['README.md', 'CHANGELOG.md', 'Documentation/Guide.md', 'Documentation/Assets/logo.svg', '.agent/instructions/a.md'],
+            event_name='pull_request',
+        )
+        self.assertEqual(selected, [])
+        self.assertIn('docs/metadata-only', reason)
+
+    def test_targeted_single_job_triggers(self):
+        selected, _ = config.select_jobs(self.declared, changed_paths=['.swift-format', 'README.md'], event_name='pull_request')
+        self.assertEqual(selected, ['format'])
+        selected, _ = config.select_jobs(self.declared, changed_paths=['Sources/Foo/Foo.docc/Guide.md'], event_name='pull_request')
+        self.assertEqual(selected, ['docs'])
+        selected, _ = config.select_jobs(self.declared, changed_paths=['.github/assets/terminal/script.yml'], event_name='pull_request')
+        self.assertEqual(selected, ['demo'])
+
+    def test_code_change_or_docs_after_code_runs_full_validation(self):
+        selected, _ = config.select_jobs(self.declared, changed_paths=['Sources/App.swift', 'README.md'], event_name='pull_request')
+        self.assertEqual(selected, self.declared)
+
+    def test_fail_closed_conditions_run_full_validation(self):
+        for kwargs in (
+            {'changed_paths': None, 'event_name': 'pull_request'},
+            {'changed_paths': [], 'event_name': 'pull_request'},
+            {'changed_paths': ['README.md'], 'full_validation': True, 'event_name': 'pull_request'},
+            {'changed_paths': ['README.md'], 'event_name': 'push', 'ref_type': 'tag'},
+            {'changed_paths': ['README.md'], 'event_name': 'workflow_dispatch'},
+        ):
+            with self.subTest(kwargs=kwargs):
+                selected, _ = config.select_jobs(self.declared, **kwargs)
+                self.assertEqual(selected, self.declared)
+
+    def test_compare_paths_fails_closed_at_300_files(self):
+        class FakeResponse:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def read(self): return json.dumps({'files': [{'filename': f'README-{i}.md'} for i in range(300)]}).encode()
+
+        self.assertIsNone(config.compare_paths('org/repo', 'a' * 40, 'b' * 40, opener=lambda req, timeout=30: FakeResponse()))
+
+    def test_instance_mirrors_redirect_same_org_dependencies_on_ghes(self):
+        parent = ROOT / '.build/mirror-tests'
+        parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=parent) as directory:
+            package = Path(directory)
+            (package / 'Package.swift').write_text(
+                '.package(url: "https://github.com/acme/swift-semver.git", from: "1.0.0"),\n'
+                '.package(url: "https://github.com/other/external.git", from: "1.0.0"),\n'
+            )
+            env = {'GITHUB_SERVER_URL': 'https://git.internal.example', 'GITHUB_REPOSITORY': 'acme/swift-sh'}
+            with patch.object(runner, 'run') as run:
+                mirrored = runner.configure_instance_mirrors(package, env)
+            self.assertEqual(mirrored, ['https://github.com/acme/swift-semver.git'])
+            run.assert_called_once_with(
+                ['swift', 'package', 'config', 'set-mirror',
+                 '--original-url', 'https://github.com/acme/swift-semver.git',
+                 '--mirror-url', 'https://git.internal.example/acme/swift-semver.git'],
+                package, env,
+            )
+
+
+class CheckDemoTests(unittest.TestCase):
+    def test_check_demo_matches_and_detects_drift(self):
+        demo = load_script('check_demo', 'check-demo.py')
+        parent = ROOT / '.build/check-demo-tests'
+        parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=parent) as directory:
+            root = Path(directory)
+            assets = root / 'assets'
+            assets.mkdir()
+            exe = root / 'fixture-cli'
+            exe.write_text('#!/bin/sh\necho "Hello, workflows!"\n')
+            exe.chmod(0o755)
+            (assets / 'script.yml').write_text('title: A greeting\nexecutable: fixture-cli\nsteps:\n  - run: fixture-cli\n')
+            (assets / 'recording.json').write_text(json.dumps({
+                'title': 'A greeting',
+                'steps': [{'command': 'fixture-cli', 'output': 'Hello, workflows!'}],
+            }, indent=2) + '\n')
+            self.assertEqual(demo.check_demo(assets, exe), 0)
+            (assets / 'recording.json').write_text(json.dumps({
+                'title': 'A greeting',
+                'steps': [{'command': 'fixture-cli', 'output': 'Stale!'}],
+            }, indent=2) + '\n')
+            artifact = root / 'artifact'
+            self.assertEqual(demo.check_demo(assets, exe, artifact), 1)
+            self.assertIn('Hello, workflows!', (artifact / 'recording.json').read_text())

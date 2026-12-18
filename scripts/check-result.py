@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-"""Require success for declared jobs and verify the actual minimum compiler."""
+"""Require success for selected jobs and verify the actual minimum compiler."""
 
 import io
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 import zipfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import github_env
 
-def failures(needs, declared):
+
+def failures(needs, selected):
     return [name for name, job in needs.items()
-            if job['result'] != 'success' and not (job['result'] == 'skipped' and name not in declared)]
+            if job['result'] != 'success' and not (job['result'] == 'skipped' and name not in selected)]
 
 
 def verify_minimum(records, names, minimum):
@@ -28,12 +32,20 @@ def verify_minimum(records, names, minimum):
 
 
 def compiler_records(repository, run_id, execution):
-    pages = json.loads(subprocess.check_output(['gh', 'api', f'repos/{repository}/actions/runs/{run_id}/artifacts?per_page=100', '--paginate', '--slurp'], text=True))
+    env = github_env.gh_env()
+    pages = json.loads(subprocess.check_output(
+        ['gh', 'api', f'repos/{repository}/actions/runs/{run_id}/artifacts?per_page=100', '--paginate', '--slurp'],
+        text=True,
+        env=env,
+    ))
     artifacts = [item for page in pages for item in page['artifacts']
                  if item['name'].startswith('compiler-' + execution + '-')]
     records = []
     for artifact in artifacts:
-        data = subprocess.check_output(['gh', 'api', f'repos/{repository}/actions/artifacts/{artifact["id"]}/zip'])
+        data = subprocess.check_output(
+            ['gh', 'api', f'repos/{repository}/actions/artifacts/{artifact["id"]}/zip'],
+            env=env,
+        )
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             files = archive.infolist()
             if len(files) != 1 or files[0].file_size > 4096:
@@ -43,10 +55,11 @@ def compiler_records(repository, run_id, execution):
 
 
 if __name__ == '__main__':
-    failed = failures(json.loads(os.environ['NEEDS']), json.loads(os.environ['DECLARED']))
+    selected = json.loads(os.environ.get('SELECTED') or os.environ['DECLARED'])
+    failed = failures(json.loads(os.environ['NEEDS']), selected)
     if failed:
         sys.exit('Validation did not succeed: ' + ', '.join(failed))
-    if os.environ.get('MINIMUM_SWIFT'):
+    if os.environ.get('MINIMUM_SWIFT') and 'compiler' in selected:
         records = compiler_records(os.environ['GITHUB_REPOSITORY'], os.environ['GITHUB_RUN_ID'], os.environ['EXECUTION'])
         verify_minimum(records, [entry['name'] for entry in json.loads(os.environ['COMPILERS'])['include']], os.environ['MINIMUM_SWIFT'])
-    print('All declared validation jobs succeeded')
+    print('All selected validation jobs succeeded')
