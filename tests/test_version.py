@@ -58,6 +58,7 @@ class VersionTests(unittest.TestCase):
     def test_version_notes_and_clean_source(self):
         result, notes = versions.validate(self.root, require_clean=True)
         self.assertEqual(result['version'], '1.2.3')
+        self.assertEqual(result['tag'], '1.2.3')
         self.assertEqual(result['minimum_swift'], '6.0')
         self.assertEqual(result['commit'], self.git('rev-parse', 'HEAD'))
         self.assertEqual(notes, 'Validate input.')
@@ -78,17 +79,22 @@ class VersionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'swift-tools-version'):
             versions.validate(self.root)
 
-    def test_lightweight_tag_rejected(self):
-        self.git('tag', 'v1.2.3')
-        with self.assertRaisesRegex(ValueError, 'signed and annotated'):
-            versions.validate(self.root, tag='v1.2.3')
-
-    def test_unsigned_annotated_tag_rejected(self):
+    def test_lightweight_and_prefixed_tags_rejected(self):
+        self.git('tag', '1.2.3')
+        with self.assertRaisesRegex(ValueError, 'annotated'):
+            versions.validate(self.root, tag='1.2.3')
         self.git('tag', '-a', 'v1.2.3', '-m', 'package 1.2.3')
-        with self.assertRaises(subprocess.CalledProcessError):
+        with self.assertRaisesRegex(ValueError, 'Tag must match 1.2.3'):
             versions.validate(self.root, tag='v1.2.3')
 
-    def test_signed_tag_identity_and_trust(self):
+    def test_unsigned_annotated_tag_accepted_by_default_and_rejected_with_verify_signature(self):
+        self.git('tag', '-a', '1.2.3', '-m', 'package 1.2.3')
+        result, _ = versions.validate(self.root, tag='1.2.3', require_clean=True)
+        self.assertEqual(result['tag'], '1.2.3')
+        with self.assertRaises(subprocess.CalledProcessError):
+            versions.validate(self.root, tag='1.2.3', verify_signature=True)
+
+    def test_signed_tag_identity_and_optional_trust(self):
         build = self.root / '.build'
         build.mkdir()
         key = build / 'signing-key'
@@ -98,17 +104,17 @@ class VersionTests(unittest.TestCase):
         self.git('config', 'gpg.format', 'ssh')
         self.git('config', 'user.signingkey', str(key))
         self.git('config', 'gpg.ssh.allowedSignersFile', str(signers))
-        self.git('tag', '-s', 'v1.2.3', '-m', 'package 1.2.3')
-        versions.validate(self.root, tag='v1.2.3', require_clean=True)
+        self.git('tag', '-s', '1.2.3', '-m', 'package 1.2.3')
+        versions.validate(self.root, tag='1.2.3', require_clean=True, verify_signature=True)
         signers.write_text('')
         with self.assertRaises(subprocess.CalledProcessError):
-            versions.validate(self.root, tag='v1.2.3')
+            versions.validate(self.root, tag='1.2.3', verify_signature=True)
         signers.write_text('fixture@example.test ' + key.with_suffix('.pub').read_text())
         self.git('commit', '--allow-empty', '-qm', 'fix: validate request')
         with self.assertRaisesRegex(ValueError, 'candidate commit'):
-            versions.validate(self.root, tag='v1.2.3')
+            versions.validate(self.root, tag='1.2.3')
         with self.assertRaisesRegex(ValueError, 'Tag must match'):
-            versions.validate(self.root, tag='v1.2.4')
+            versions.validate(self.root, tag='1.2.4')
 
 
 if __name__ == '__main__':

@@ -16,13 +16,11 @@ class UnionTests(unittest.TestCase):
         self.assertTrue(policy.content_findings('x', 1, '/'+ 'Users' + '/fixture/source', set()))
         self.assertTrue(policy.content_findings('x', 1, 'Generated' + ' with a tool', set()))
 
-    def test_commit_signature_and_identity(self):
-        record = {'commit': {'committer': {'email': policy.OWNER_EMAIL}, 'verification': {'verified': True}}}
+    def test_commit_signature_verification(self):
+        record = {'commit': {'committer': {'email': 'maintainer@example.test'}, 'verification': {'verified': True}}}
         self.assertEqual(policy.commit_findings('a' * 40, record), [])
         record['commit']['verification']['verified'] = False
-        self.assertTrue(policy.commit_findings('a' * 40, record))
-        record['commit']['committer']['email'] = 'unknown@example.test'
-        self.assertEqual(len(policy.commit_findings('a' * 40, record)), 2)
+        self.assertEqual(policy.commit_findings('a' * 40, record), ['a' * 40 + ': commit is not Verified by GitHub'])
 
 
 class OrganizationModesTests(unittest.TestCase):

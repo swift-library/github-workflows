@@ -6,6 +6,14 @@ on:
         description: Newline-separated allowed product names
         type: string
         default: ''
+      forbidden-hosts:
+        description: Comma- or newline-separated hostnames forbidden in added lines or messages
+        type: string
+        default: ''
+      require-verified-commits:
+        description: Require commits on push events to be Verified by GitHub
+        type: boolean
+        default: false
 permissions: {}
 jobs:
   policy:
@@ -33,7 +41,10 @@ jobs:
     - working-directory: member
       env:
         GH_TOKEN: ${{ github.token }}
+        GH_ENTERPRISE_TOKEN: ${{ github.token }}
         ALLOW_TERMS: ${{ inputs.allow-terms }}
+        FORBIDDEN_HOSTS: ${{ inputs.forbidden-hosts || vars.FORBIDDEN_HOSTS }}
+        REQUIRE_VERIFIED_COMMITS: ${{ inputs.require-verified-commits }}
       run: python3 ../.shared/scripts/check-policy.py
     - if: hashFiles('member/.github/release.json') != ''
       run: python3 .shared/scripts/validate-version --root member

@@ -5,10 +5,13 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import github_env
 from swift_package_config import inside, load, matrices
 
 XCODEBUILD = ['xcodebuild', '-skipPackagePluginValidation', '-skipMacroValidation']
@@ -69,11 +72,38 @@ def prepare_demo(root, script):
     return assets
 
 
+def configure_instance_mirrors(package, environment):
+    """Redirect canonical github.com/<org>/* dependency URLs to the active GHES instance."""
+    server = github_env.server_url(environment)
+    if github_env.host(environment) in {'', 'github.com'}:
+        return []
+    repository = environment.get('GITHUB_REPOSITORY', '')
+    if '/' not in repository:
+        return []
+    org = repository.split('/', 1)[0]
+    manifest = package / 'Package.swift'
+    if not manifest.is_file():
+        return []
+    pattern = re.compile(rf'https://github\.com/{re.escape(org)}/([A-Za-z0-9_.-]+)')
+    seen = []
+    for match in pattern.finditer(manifest.read_text(encoding='utf-8')):
+        original = match.group(0)
+        if original in seen:
+            continue
+        seen.append(original)
+        mirror = f'{server}/{org}/{match.group(1)}'
+        run(['swift', 'package', 'config', 'set-mirror', '--original-url', original, '--mirror-url', mirror],
+            package, environment)
+    return seen
+
+
 def execute(root, job, entry, config=None):
     root = Path(root).resolve()
     config = config or load(root)
     package = inside(root, config.get('package_directory', '.'))
     environment = {**os.environ, **config.get('environment', {})}
+    if job in {'compiler', 'linux', 'apple', 'docs', 'demo'}:
+        configure_instance_mirrors(package, environment)
     configurations = config.get('test_configurations', ['debug'])
     if job in {'compiler', 'linux'}:
         traits = [None]

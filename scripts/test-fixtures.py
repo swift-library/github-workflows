@@ -21,7 +21,7 @@ CASES = {
 }
 
 
-def exercise(name, job, *, failure=None, toolchain=None):
+def exercise(name, job, *, failure=None):
     destination = ROOT / '.build/fixture-tests' / name
     if destination.exists():
         shutil.rmtree(destination)
@@ -38,9 +38,11 @@ def exercise(name, job, *, failure=None, toolchain=None):
             if result.returncode:
                 raise ValueError(f'{name}/demo build unexpectedly failed:\n{log.read_text()}')
             outputs = dict(line.split('=', 1) for line in Path(environment['GITHUB_OUTPUT']).read_text().splitlines())
-            result = subprocess.run(['node', str(toolchain / 'src/cli.ts'), 'terminal', 'check', '--recording-only',
-                                     '--assets', outputs['demo_assets'], '--executable', outputs['demo_executable']],
-                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            result = subprocess.run(
+                [sys.executable, str(ROOT / 'scripts/check-demo.py'),
+                 '--assets', outputs['demo_assets'], '--executable', outputs['demo_executable']],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            )
             stream.write(result.stdout)
     text = result.stdout if job == 'demo' else log.read_text()
     if failure is None:
@@ -56,23 +58,18 @@ def exercise(name, job, *, failure=None, toolchain=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('group', choices=('macos', 'linux', 'apple', 'demo'))
-    parser.add_argument('--toolchain', type=Path, help='Installed presentation scripts directory at the demo action revision')
     args = parser.parse_args()
-    if args.group == 'demo':
-        if args.toolchain is None or not (args.toolchain / 'src/cli.ts').is_file():
-            parser.error('demo requires --toolchain with src/cli.ts')
-        args.toolchain = args.toolchain.resolve()
     jobs = {'macos': ['format', 'compiler', 'docs', 'commands'], 'linux': ['linux'],
             'apple': ['apple'], 'demo': ['demo']}[args.group]
     for job in jobs:
-        exercise('passing', job, toolchain=args.toolchain)
+        exercise('passing', job)
     if 'docs' in jobs:
         exercise('docs-multiple-targets', 'docs')
     if 'apple' in jobs:
         exercise('apple-plugin', 'apple')
     for name, (job, marker) in CASES.items():
         if job in jobs:
-            exercise(name, job, failure=marker, toolchain=args.toolchain)
+            exercise(name, job, failure=marker)
     return 0
 
 

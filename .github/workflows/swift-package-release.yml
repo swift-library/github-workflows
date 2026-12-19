@@ -35,6 +35,7 @@ jobs:
     - name: Verify accepted release
       env:
         GH_TOKEN: ${{ github.token }}
+        GH_ENTERPRISE_TOKEN: ${{ github.token }}
         RELEASE_TAG: ${{ inputs.tag }}
         ACCEPTED_COMMIT: ${{ inputs.accepted_commit }}
       run: python3 .shared/scripts/verify-release.py --root member --repository "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG"
@@ -64,6 +65,7 @@ jobs:
     - name: Verify accepted release
       env:
         GH_TOKEN: ${{ github.token }}
+        GH_ENTERPRISE_TOKEN: ${{ github.token }}
         RELEASE_TAG: ${{ inputs.tag }}
         ACCEPTED_COMMIT: ${{ inputs.accepted_commit }}
       run: python3 .shared/scripts/verify-release.py --root member --repository "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG"

@@ -65,6 +65,7 @@ jobs:
     - env:
         GITHUB_TOKEN: ${{ secrets.organization-token || github.token }}
         GH_TOKEN: ${{ secrets.organization-token || github.token }}
+        GH_ENTERPRISE_TOKEN: ${{ secrets.organization-token || github.token }}
         ORGANIZATION: ${{ inputs.organization }}
         CATALOG_REPOSITORY: ${{ inputs.catalog-repository || inputs.declaration-repository }}
         MEMBERS: ${{ inputs.members }}

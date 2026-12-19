@@ -163,25 +163,26 @@ class GitRangeTests(unittest.TestCase):
         self.assertEqual(findings, ['PR title: expected a Conventional Commit subject (' + policy.TYPES + ')',
                                     'b/topic:1: whitespace error'])
 
-    def test_default_branch_push_requires_verified_commits_by_github_or_owner(self):
+    def test_default_branch_push_optional_verified_commits(self):
         records = {}
-        for label, email, verified in (('owner', policy.OWNER_EMAIL, True), ('github', 'noreply@github.com', True),
-                                       ('foreign', 'contributor@example.invalid', True),
-                                       ('unsigned', policy.OWNER_EMAIL, False)):
+        for label, verified in (('verified', True), ('unsigned', False)):
             (self.root / 'file').write_text(label + ' change\n')
             self.git('add', '.')
             self.git('commit', '-q', '--author', 'Contributor <contributor@example.invalid>',
                      '-m', 'fix: record ' + label + ' change')
             sha = self.git('rev-parse', 'HEAD')
             records[sha] = {'commit': {'author': {'email': 'contributor@example.invalid'},
-                                       'committer': {'email': email}, 'verification': {'verified': verified}}}
-        foreign, unsigned = list(records)[2:]
+                                       'committer': {'email': 'committer@example.invalid'},
+                                       'verification': {'verified': verified}}}
+        unsigned = list(records)[-1]
         self.git('update-ref', 'refs/remotes/origin/main', unsigned)
+        with mock.patch.object(policy, 'api_commit', side_effect=AssertionError('must not verify by default')), \
+                redirect_stdout(StringIO()):
+            self.assertEqual(policy.check(self.push_event(unsigned, self.base, 'main'), 'push'), [])
         with mock.patch.object(policy, 'api_commit', side_effect=lambda _, sha: records[sha]), \
                 redirect_stdout(StringIO()):
             findings = policy.check(self.push_event(unsigned, self.base, 'main'), 'push', verify_commits=True)
-        self.assertEqual(findings, [foreign + ': unexpected committer identity',
-                                    unsigned + ': commit is not Verified by GitHub'])
+        self.assertEqual(findings, [unsigned + ': commit is not Verified by GitHub'])
 
     def test_new_branch_does_not_rescan_legacy_ancestors(self):
         (self.root / 'file').write_text('new content\n')
@@ -340,12 +341,30 @@ class GitRangeTests(unittest.TestCase):
         for path in ('.agent/plans/task.md', '.agent/cache/state', *private):
             self.assertIn(f'{path}: private execution file', findings)
 
-    def test_instruction_units_still_need_permitted_product_terms(self):
+    def test_position_scoped_product_terms_and_forbidden_hosts(self):
         (self.root / '.agent/instructions').mkdir(parents=True)
-        (self.root / '.agent/instructions/guide.md').write_text('# Guide\n\nAsk Codex.\n')
-        head = self.commit('docs: add guide')
-        findings = policy.check(self.event(head, 'docs: add guide'), 'pull_request')
-        self.assertTrue(any('unapproved product/tool term: Codex' in finding for finding in findings))
+        (self.root / '.agent/instructions/guide.md').write_text('# Guide\n\nAsk Codex and Claude.\n')
+        (self.root / 'README.md').write_text('# Demo\n\nWorks with Cursor and ChatGPT.\n')
+        (self.root / 'skills/demo').mkdir(parents=True)
+        (self.root / 'skills/demo/helper.py').write_text('NAME = "Claude"\n')
+        head = self.commit('docs: document agent tools')
+        self.assertEqual(policy.check(self.event(head, 'docs: document agent tools'), 'pull_request'), [])
+
+        (self.root / 'Sources').mkdir()
+        (self.root / 'Sources/App.swift').write_text('let helper = "Codex"\n')
+        head = self.commit('feat: add app helper')
+        findings = policy.check(self.event(head, 'feat: add Claude helper'), 'pull_request')
+        self.assertTrue(any('PR title:1: unapproved product/tool term: Claude' in f for f in findings), findings)
+        self.assertTrue(any('Sources/App.swift:1: unapproved product/tool term: Codex' in f for f in findings), findings)
+
+        (self.root / 'README.md').write_text('# Demo\n\nSee https://ghes.internal.example/org/repo\n')
+        head = self.commit('docs: leak internal host')
+        findings = policy.check(
+            self.event(head, 'docs: leak host'),
+            'pull_request',
+            forbidden_hosts=('ghes.internal.example',),
+        )
+        self.assertTrue(any('forbidden host reference: ghes.internal.example' in f for f in findings), findings)
 
     def test_binary_content_is_not_interpreted_as_text(self):
         (self.root / 'image').write_bytes(b'\x00\n<<<<<<< bytes\nGenerated-by: bytes  \n')

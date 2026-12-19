@@ -367,7 +367,30 @@ class PublishTemplateTests(unittest.TestCase):
         self.repository("example/untagged", {"generate.py": GENERATOR, "VERSION": "0\n"})
         self.declare(composition(generator("guide", {"Docs/Guide.md": "Guide.md"}, "example/untagged")))
         result = self.publish("--write-only", expected=1)
-        self.assertIn("no vMAJOR.MINOR.PATCH release tag", result.stderr)
+        self.assertIn("no [v]MAJOR.MINOR.PATCH release tag", result.stderr)
+
+    def test_bare_semver_and_mixed_tags_and_conflict(self):
+        repo = self.repository("example/bare", {"generate.py": GENERATOR, "VERSION": "0.1.0\n"})
+        self.release(repo, "v0.1.0", annotated=True)
+        self.commit(repo, {"VERSION": "0.2.0\n"})
+        self.release(repo, "0.2.0", annotated=True)
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            tag, _ = publisher.latest_release("https://github.com/example/bare.git")
+        self.assertEqual(tag, "0.2.0")
+        self.release(repo, "v0.2.0", annotated=True)
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                self.assertRaisesRegex(publisher.PublishError, "ambiguous release tags"):
+            publisher.latest_release("https://github.com/example/bare.git")
+
+    def test_source_map_and_custom_server_url(self):
+        self.assertEqual(
+            publisher.source_url("example/skills", server_url="https://git.internal.example"),
+            "https://git.internal.example/example/skills.git",
+        )
+        self.assertEqual(
+            publisher.source_url("example/skills", source_map={"example/skills": "/local/skills"}),
+            "/local/skills",
+        )
 
     def test_file_ancestor_fails_before_writing(self):
         self.declare(composition(GUIDE, {**MARK, "files": {"Keep.md/Mark.txt": "logo/mark.txt"}}))

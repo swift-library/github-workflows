@@ -8,22 +8,24 @@ for Swift packages, and publication of a package template. Required member check
 
 | Workflow / job | Behavior |
 | --- | --- |
-| `swift-package.yml` / `configure` | Schema-validates `.github/swift-package.json` and emits matrices. Unknown or duplicate keys fail. |
+| `swift-package.yml` / `configure` | Schema-validates `.github/swift-package.json`, applies fail-closed path-based job selection on PR/push events (forcing full validation on release tags, `workflow_dispatch`, `full_validation: true`, or unavailable/truncated diffs), and emits matrices. Unknown or duplicate keys fail. |
 | `compiler` | Each compiler runs every test configuration and one release build with default traits. The first compiler also tests each additional trait set in every test configuration, with no additional release build. Verifies the selected Swift version. |
 | `format` | Strict recursive Swift formatting using the repository's `.swift-format`, on the last compiler. |
 | `linux` | Runs every test configuration with default traits in each digest-pinned Swift Docker image. |
 | `apple` | Builds each generic iOS, tvOS, watchOS or visionOS destination, skipping plugin and macro validation for non-interactive CI. Optional tests use the SDK-matching simulator runtime, downloading it only when the runner lacks it, and create/delete a matching simulator. |
 | `docs` | Builds the whole package once, emitting public symbol graphs with extension blocks, then converts each target's DocC archive with warnings as errors. |
-| `demo` | Builds the release executable and checks a fresh terminal recording through the presentation action's recording-only mode. |
+| `demo` | Builds the release executable and checks a fresh terminal recording with `scripts/check-demo.py` (recording-only mode). |
 | `commands` | Runs each repository command in its own job in the member checkout. |
-| `result` | Requires every declared job to succeed. Only undeclared optional jobs may be skipped; failures and cancellation fail the aggregate. |
-| `policy.yml` / `policy` | On pull requests, checks the PR title, added lines, private paths and permitted product terms. On default-branch pushes, also checks each new commit's verification, committer identity, Conventional Commit subject and attribution; manual dispatch checks only those for the selected commit. Validates version declarations when `.github/release.json` exists. |
-| `swift-package-release.yml` / `verify`, `publish` | Verifies the accepted commit and signed annotated tag; validates version/changelog; publishes notes without assets. Only `publish` writes contents. |
+| `result` | Requires every selected job to succeed. Only unselected or undeclared optional jobs may be skipped; failures and cancellation fail the aggregate. |
+| `policy.yml` / `policy` | On pull requests, checks the PR title, added lines, private paths, optional `FORBIDDEN_HOSTS` and position-scoped product terms (allowed in Markdown docs, skills and agent configuration). On default-branch pushes, also checks each new commit's Conventional Commit subject, attribution and optional GitHub verification (`require-verified-commits: true`); manual dispatch checks only those for the selected commit. Validates version declarations when `.github/release.json` exists. |
+| `swift-package-release.yml` / `verify`, `publish` | Verifies the accepted commit and annotated bare SemVer tag (`X.Y.Z`); validates version/changelog; publishes notes without assets. Only `publish` writes contents. |
 | `organization.yml` / `organization` | Compares catalog membership, About descriptions and, in online mode, declared repository settings. All API requests are reads. |
 
 ## Configuration
 
-`swift-package.yml` has no inputs. The configuration is in the caller checkout.
+`swift-package.yml` accepts one optional input `full_validation` (`boolean`,
+default `false`) to force all declared jobs regardless of changed paths. All
+other configuration lives in the caller checkout.
 See [the JSON Schema](schemas/swift-package.schema.json).
 
 | Key | Meaning / default |
@@ -91,7 +93,7 @@ permissions:
   actions: read
 jobs:
   validate:
-    uses: swift-library/github-workflows/.github/workflows/swift-package.yml@<full-sha> # vX.Y.Z
+    uses: swift-library/github-workflows/.github/workflows/swift-package.yml@<full-sha> # X.Y.Z
 ```
 
 ```yaml
@@ -105,49 +107,47 @@ permissions:
   contents: read
 jobs:
   policy:
-    uses: swift-library/github-workflows/.github/workflows/policy.yml@<full-sha> # vX.Y.Z
+    uses: swift-library/github-workflows/.github/workflows/policy.yml@<full-sha> # X.Y.Z
     with:
       allow-terms: ''
 ```
 
-`allow-terms` is a newline-separated, case-insensitive product-name allowlist.
-It does not exempt attribution or private execution paths.
-
-Pull-request policy checks the title, added content and added or modified file
-paths, not individual commits. Callers must allow only squash merges with the
-PR title as the subject and an empty body; default-branch push policy then
-checks the resulting commit: GitHub verification, a committer that is GitHub's
-web committer or the family owner identity
-`10173746+showxu@users.noreply.github.com`, a Conventional Commit subject and
-no attribution trailer. It does not restrict the original author. Manual
-dispatch checks only the selected commit's verification, committer and message.
+`allow-terms` is a newline-separated, case-insensitive product-name allowlist
+for source code, PR titles and commit subjects (Markdown docs, skills and agent
+config files allow product names by default). `forbidden-hosts` (or the
+organization variable `vars.FORBIDDEN_HOSTS`) blocks private hostnames across
+all added lines and commit/PR titles. Set `require-verified-commits: true` to
+opt into GitHub commit signature enforcement on push events.
 
 ## Calling release
 
 Keep `.github/release.json` with `repository`, `version_file`, `version_pattern`,
 `changelog`, `minimum_swift` and `platforms`. `version_pattern` must extract one
-SemVer declaration. Changelog entries use `## X.Y.Z` with nonempty notes. The
-signed annotated tag is `vX.Y.Z` and its message is `<repository-name> X.Y.Z`.
-The tagger is the family owner; GitHub verification and the owner's signing
-keys authenticate the signature. The same accepted commit is checked again
-immediately before publication.
+SemVer declaration. Changelog entries use `## X.Y.Z` with nonempty notes. Release
+tags use bare SemVer `X.Y.Z` (annotated, signed when configured) with message
+`<repository-name> X.Y.Z`. The same accepted commit is checked again immediately
+before publication.
 
 ```yaml
 name: Release
 on:
   push:
-    tags: ['v*']
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+'
+      - '[0-9]+.[0-9]+.[0-9]+-*'
 permissions:
   contents: read
   actions: read
 jobs:
   validate:
-    uses: swift-library/github-workflows/.github/workflows/swift-package.yml@<full-sha> # vX.Y.Z
+    uses: swift-library/github-workflows/.github/workflows/swift-package.yml@<full-sha> # X.Y.Z
+    with:
+      full_validation: true
   release:
     needs: validate
     permissions:
       contents: write
-    uses: swift-library/github-workflows/.github/workflows/swift-package-release.yml@<full-sha> # vX.Y.Z
+    uses: swift-library/github-workflows/.github/workflows/swift-package-release.yml@<full-sha> # X.Y.Z
     with:
       tag: ${{ github.ref_name }}
       accepted_commit: ${{ github.sha }}
@@ -211,8 +211,11 @@ declares them in one `template-composition` JSON block: `schema` 1, the
 python3 scripts/publish-template.py --declaration <declaration-checkout> --template <template-checkout>
 ```
 
-For each producer the script clones the highest `vMAJOR.MINOR.PATCH` tag, ignoring
-pre-releases; every generator from one repository runs from that one release.
+For each producer the script clones the highest `[v]MAJOR.MINOR.PATCH` tag, ignoring
+pre-releases (failing if both `vX.Y.Z` and `X.Y.Z` exist for the same version);
+every generator from one repository runs from that one release. Use `--server-url`
+(defaults to `GITHUB_SERVER_URL` or `https://github.com`) and repeatable
+`--source-map owner/repo=<url-or-path>` for GHES or local producer checkouts.
 Each command runs from the release checkout's root, with `{template}`, `{output}`
 and `{declaration}` replaced by the template checkout, an empty output directory
 and the declaration checkout. The generated files must be exactly the declared
@@ -261,19 +264,18 @@ compiler-version artifacts for the aggregate check.
 
 ## Terminal demo
 
-The presentation action has one reference, in `swift-package.yml`. Demo fixture
-setup reads that pin with `scripts/check-ci.py --demo-revision` and installs the
-toolchain's declared Node version and locked dependencies. Demo checks use
-`recording-only: true` to compare the committed recording with fresh CLI output.
+Demo checks run locally inside `github-workflows` via `scripts/check-demo.py`
+in recording-only mode, comparing the committed `recording.json` against fresh
+CLI output without external repository or Node.js dependencies.
 The member's `environment` applies to the demo build. The recorder constructs
 the child's environment from its sandbox defaults and the terminal script's
 `env`, so every environment value needed to reproduce the demo belongs in that
 script.
 
-On drift, the action writes the regenerated `recording.json` to a dedicated
-runner temporary directory. The failed matrix entry uploads it as a
-`demo-recording-<execution>-<index>` artifact retained for seven days. Download and
-commit that file beside the script when the output change is intended.
+On drift, `scripts/check-demo.py` writes the regenerated `recording.json` to a
+dedicated runner temporary directory. The failed matrix entry uploads it as a
+`demo-recording-<execution>-<index>` artifact retained for seven days. Download
+and commit that file beside the script when the output change is intended.
 
 ## Local validation
 
@@ -287,16 +289,7 @@ python3 scripts/swift_package_config.py --root fixtures/passing
 python3 scripts/test-fixtures.py macos
 python3 scripts/test-fixtures.py apple
 python3 scripts/test-fixtures.py linux
-```
-
-For local demo fixtures, place the presentation scripts package from the revision
-printed below in `.build/presentation-toolchain`, and put the Node version from
-its `.node-version` on `PATH`:
-
-```sh
-python3 scripts/check-ci.py --demo-revision
-npm ci --ignore-scripts --omit=dev --prefix .build/presentation-toolchain
-python3 scripts/test-fixtures.py demo --toolchain .build/presentation-toolchain
+python3 scripts/test-fixtures.py demo
 ```
 
 macOS runs require Xcode/Swift; Linux fixture runs require Docker. The unit

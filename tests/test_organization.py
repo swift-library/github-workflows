@@ -222,3 +222,11 @@ class OrganizationCLITests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertEqual(result.stdout.strip(),
                          'FAIL organization: Catalog organization differs from the requested organization')
+
+    def test_ghes_api_url_and_gh_env_routing(self):
+        import github_env
+        env = {'GITHUB_SERVER_URL': 'https://git.internal.example', 'GH_TOKEN': 'tok-123'}
+        self.assertEqual(github_env.api_url(env), 'https://git.internal.example/api/v3')
+        routed = github_env.gh_env(env)
+        self.assertEqual(routed['GH_HOST'], 'git.internal.example')
+        self.assertEqual(routed['GH_ENTERPRISE_TOKEN'], 'tok-123')

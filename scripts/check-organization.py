@@ -15,6 +15,7 @@ from urllib.request import Request, urlopen
 ROOT = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "scripts"))
+import github_env
 import settings
 
 
@@ -41,7 +42,9 @@ def read_catalog(root=ROOT):
 def fetch_repositories(organization, token=None, *, opener=urlopen):
     if token and any(character.isspace() or not character.isprintable() for character in token):
         raise ValueError("GITHUB_TOKEN must not contain whitespace or control characters")
-    endpoint = f"https://api.github.com/orgs/{quote(organization, safe='')}/repos"
+    api_base = github_env.api_url()
+    endpoint = f"{api_base}/orgs/{quote(organization, safe='')}/repos"
+    endpoint_parts = urlsplit(endpoint)
     url = endpoint + "?type=public&per_page=100"
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "organization-profile-check"}
     if token:
@@ -75,7 +78,7 @@ def fetch_repositories(organization, token=None, *, opener=urlopen):
         if url:
             parsed = urlsplit(url)
             if (parsed.scheme, parsed.netloc, parsed.path) != (
-                "https", "api.github.com", urlsplit(endpoint).path
+                endpoint_parts.scheme, endpoint_parts.netloc, endpoint_parts.path
             ):
                 raise ValueError("GitHub API pagination points outside the repository endpoint")
     return repositories
