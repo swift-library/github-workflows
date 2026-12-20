@@ -364,7 +364,8 @@ class GitRangeTests(unittest.TestCase):
             'pull_request',
             forbidden_hosts=('ghes.internal.example',),
         )
-        self.assertTrue(any('forbidden host reference: ghes.internal.example' in f for f in findings), findings)
+        self.assertTrue(any('forbidden host reference' in f for f in findings), findings)
+        self.assertFalse(any('ghes.internal.example' in f for f in findings), findings)
 
     def test_binary_content_is_not_interpreted_as_text(self):
         (self.root / 'image').write_bytes(b'\x00\n<<<<<<< bytes\nGenerated-by: bytes  \n')

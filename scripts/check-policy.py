@@ -77,9 +77,8 @@ def content_findings(path, number, text, allow_terms, *, forbidden_hosts=()):
     if PRIVATE_PATH.search(text):
         reasons.append("private execution path")
     lowered = text.lower()
-    leaked = [host for host in forbidden_hosts if host in lowered]
-    if leaked:
-        reasons.append("forbidden host reference: " + ", ".join(leaked))
+    if any(host in lowered for host in forbidden_hosts):
+        reasons.append("forbidden host reference")
     terms = sorted({match.group() for match in PRODUCT.finditer(text)
                     if match.group().lower() not in allow_terms})
     if terms:

@@ -17,7 +17,7 @@ for Swift packages, and publication of a package template. Required member check
 | `demo` | Builds the release executable and checks a fresh terminal recording with `scripts/check-demo.py` (recording-only mode). |
 | `commands` | Runs each repository command in its own job in the member checkout. |
 | `result` | Requires every selected job to succeed. Only unselected or undeclared optional jobs may be skipped; failures and cancellation fail the aggregate. |
-| `policy.yml` / `policy` | On pull requests, checks the PR title, added lines, private paths, optional `FORBIDDEN_HOSTS` and position-scoped product terms (allowed in Markdown docs, skills and agent configuration). On default-branch pushes, also checks each new commit's Conventional Commit subject, attribution and optional GitHub verification (`require-verified-commits: true`); manual dispatch checks only those for the selected commit. Validates version declarations when `.github/release.json` exists. |
+| `policy.yml` / `policy` | On pull requests, checks the PR title, added lines, private paths and position-scoped product terms (allowed in Markdown docs, skills and agent configuration). On default-branch pushes, also checks each new commit's Conventional Commit subject, attribution and optional GitHub verification (`require-verified-commits: true`); manual dispatch checks only those for the selected commit. Validates version declarations when `.github/release.json` exists. |
 | `swift-package-release.yml` / `verify`, `publish` | Verifies the accepted commit and annotated bare SemVer tag (`X.Y.Z`); validates version/changelog; publishes notes without assets. Only `publish` writes contents. |
 | `organization.yml` / `organization` | Compares catalog membership, About descriptions and, in online mode, declared repository settings. All API requests are reads. |
 
@@ -114,10 +114,11 @@ jobs:
 
 `allow-terms` is a newline-separated, case-insensitive product-name allowlist
 for source code, PR titles and commit subjects (Markdown docs, skills and agent
-config files allow product names by default). `forbidden-hosts` (or the
-organization variable `vars.FORBIDDEN_HOSTS`) blocks private hostnames across
-all added lines and commit/PR titles. Set `require-verified-commits: true` to
-opt into GitHub commit signature enforcement on push events.
+config files allow product names by default). Set
+`require-verified-commits: true` to opt into GitHub commit signature
+enforcement on push events. Local pre-push egress checks may also invoke
+`scripts/check-policy.py` with `FORBIDDEN_HOSTS` set locally so private
+hostnames never appear in public repository variables or logs.
 
 ## Calling release
 
