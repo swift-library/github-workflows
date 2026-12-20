@@ -44,6 +44,35 @@ class ReleaseTests(unittest.TestCase):
                     patch.object(release, 'api', return_value=bad), self.assertRaises(ValueError):
                 release.authenticate(root, 'example/package', '1.2.3', 'a' * 40, root / 'scratch')
 
+    def test_release_dependencies_reject_branch_revision_and_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Non-Swift repository passes.
+            release.check_release_dependencies(root)
+            # Versioned dependencies and commented examples pass.
+            (root / 'Package.swift').write_text(
+                '// .package(url: "https://github.com/org/a", branch: "master")\n'
+                '/* .package(path: "../local") */\n'
+                'let package = Package(name: "Demo", dependencies: [\n'
+                '  .package(url: "https://github.com/swift-library/swift-semver", .upToNextMinor(from: "0.1.0")),\n'
+                '  .package(url: "https://github.com/apple/swift-system", "1.8.1"..<"1.9.0"),\n'
+                '])\n',
+                encoding='utf-8',
+            )
+            release.check_release_dependencies(root)
+            for snippet, kind in [
+                ('.package(url: "https://github.com/swift-library/swift-semver", branch: "master")', 'branch'),
+                ('.package(url: "https://github.com/swift-library/swift-semver", revision: "abcdef123456")', 'revision'),
+                ('.package(path: "../swift-semver")', 'path'),
+            ]:
+                with self.subTest(kind=kind):
+                    (root / 'Package.swift').write_text(
+                        f'let package = Package(name: "Demo", dependencies: [{snippet}])\n',
+                        encoding='utf-8',
+                    )
+                    with self.assertRaisesRegex(ValueError, f'{kind}-based dependencies'):
+                        release.check_release_dependencies(root)
+
 
 class PublicationTests(unittest.TestCase):
     def exercise(self, existing=None):

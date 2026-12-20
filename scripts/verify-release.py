@@ -18,6 +18,40 @@ RELEASE_TAG = re.compile(
     r"(?:-(?:alpha|beta|rc)\.[1-9][0-9]*)?"
 )
 
+_SWIFT_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/', re.S)
+_PACKAGE_START = re.compile(r"\.package\s*\(")
+_UNVERSIONED_DEP = re.compile(r"\b(branch|revision|path)\s*:")
+
+
+def _strip_swift_comments_and_strings(text):
+    return _SWIFT_TOKEN.sub(lambda m: '""' if m.group(0).startswith('"') else "", text)
+
+
+def _package_calls(text):
+    for match in _PACKAGE_START.finditer(text):
+        depth, start, index = 1, match.end(), match.end()
+        while index < len(text) and depth > 0:
+            if text[index] == "(":
+                depth += 1
+            elif text[index] == ")":
+                depth -= 1
+            index += 1
+        if depth == 0:
+            yield text[start : index - 1]
+
+
+def check_release_dependencies(root):
+    manifest = root / "Package.swift"
+    if not manifest.is_file():
+        return
+    stripped = _strip_swift_comments_and_strings(manifest.read_text(encoding="utf-8"))
+    for args_text in _package_calls(stripped):
+        bad = _UNVERSIONED_DEP.search(args_text)
+        if bad:
+            raise ValueError(
+                f"Release Package.swift must not contain {bad.group(1)}-based dependencies"
+            )
+
 
 def api(path):
     return json.loads(
@@ -50,6 +84,7 @@ def authenticate(root, repository, tag, accepted, scratch):
     declaration = json.loads((root / ".github/release.json").read_text())
     if declaration["repository"] != repository:
         raise ValueError("Release declaration does not identify the caller repository")
+    check_release_dependencies(root)
 
 
 def main():
