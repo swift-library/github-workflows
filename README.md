@@ -164,9 +164,10 @@ running and queued releases.
 Inputs are `organization`, `declaration-repository`, `declaration-revision`,
 `catalog-repository`, `catalog-revision`, `members` (default `all`, or
 newline-separated names), and `mode` (`public` or `online`, default `public`).
-The declaration repository supplies `MAINTENANCE.md` with its
-`settings-declaration` JSON block. The catalog repository supplies
-`profile/catalog.json` with organization/group membership and About text.
+The declaration repository supplies `.github/settings-declaration.json` with
+`schema` 1, shared `defaults`, and `repositories` keyed by `owner/name`.
+The catalog repository supplies `profile/catalog.json` with organization/group
+membership and About text.
 Each `catalog-*` input defaults to its corresponding `declaration-*` input.
 Both resolved revisions must be full commit SHAs. Only declaration members in
 the requested organization are checked; members in other organizations are ignored.
@@ -203,10 +204,10 @@ settings across an organization. The optional secret is used only by the check.
 ## Package template publication
 
 `scripts/publish-template.py` publishes a template repository's generated files
-from their producers' releases. The declaration repository's `MAINTENANCE.md`
-declares them in one `template-composition` JSON block: `schema` 1, the
-`template` repository as `owner/name`, and `generators`, each with a producer
-`repository`, a `command` and a `files` map from template path to generated path.
+from their producers' releases. The declaration repository supplies
+`.github/template-composition.json` with `schema` 1, the `template` repository
+as `owner/name`, and `generators`, each with a producer `repository`, a
+`command` and a `files` map from template path to generated path.
 
 ```sh
 python3 scripts/publish-template.py --declaration <declaration-checkout> --template <template-checkout>

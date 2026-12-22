@@ -129,7 +129,8 @@ def compare_about(catalog, repositories, catalog_repository=".github"):
 
 def main(argv=None, *, root=ROOT):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--declaration-root', type=Path, default=root)
+    parser.add_argument('--declaration-root', type=Path, default=root,
+                        help='checkout of the repository containing .github/settings-declaration.json')
     parser.add_argument('--catalog-root', type=Path)
     parser.add_argument('--organization', required=True)
     parser.add_argument('--catalog-repository', required=True)

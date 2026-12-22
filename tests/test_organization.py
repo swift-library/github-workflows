@@ -213,6 +213,18 @@ class CatalogReadTests(unittest.TestCase):
 
 
 class OrganizationCLITests(unittest.TestCase):
+    def test_missing_settings_declaration_reports_its_path(self):
+        fixture = ROOT / 'fixtures/organization'
+        declaration_root = fixture / 'profile'
+        result = subprocess.run([
+            sys.executable, str(ROOT / 'scripts/check-organization.py'),
+            '--declaration-root', str(declaration_root), '--catalog-root', str(fixture),
+            '--organization', 'example-org', '--catalog-repository', 'example-org/.github',
+        ], capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertTrue(result.stdout.startswith('FAIL organization: '), result.stdout)
+        self.assertIn(str(declaration_root / '.github/settings-declaration.json'), result.stdout)
+
     def test_mismatched_organization_reports_rejection(self):
         result = subprocess.run([
             sys.executable, str(ROOT / 'scripts/check-organization.py'),

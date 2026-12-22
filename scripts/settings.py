@@ -1,4 +1,4 @@
-"""Read the maintenance declaration and compare GitHub metadata using GET only."""
+"""Read the settings declaration and compare GitHub metadata using GET only."""
 
 from copy import deepcopy
 import json
@@ -29,12 +29,18 @@ def unique_object(pairs):
 
 
 def load_declaration(root=ROOT):
-    text = (root / "MAINTENANCE.md").read_text(encoding="utf-8")
-    blocks = re.findall(r"<!-- settings-declaration -->\s*```json\n(.*?)\n```", text, re.S)
-    if len(blocks) != 1:
-        raise ValueError("MAINTENANCE.md must contain one settings-declaration JSON block")
-    value = json.loads(blocks[0], object_pairs_hook=unique_object)
-    validate_declaration(value)
+    path = root / ".github/settings-declaration.json"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise ValueError(f"cannot read {path}: {error}") from error
+    try:
+        value = json.loads(text, object_pairs_hook=unique_object)
+        validate_declaration(value)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"{path}: invalid JSON: {error}") from error
+    except ValueError as error:
+        raise ValueError(f"{path}: {error}") from error
     return value
 
 

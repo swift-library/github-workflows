@@ -1,9 +1,10 @@
 import contextlib
 import copy
 import io
-import json
+from pathlib import Path
 import re
 import subprocess
+import tempfile
 import unittest
 from unittest import mock
 
@@ -11,6 +12,29 @@ from test_organization import ROOT, checks
 
 
 settings = checks.settings
+
+
+class SettingsDeclarationFileTests(unittest.TestCase):
+    def test_invalid_declaration_files_report_path_and_cause(self):
+        cases = (
+            ('missing file', None, 'cannot read'),
+            ('invalid UTF-8', b'\xff', 'cannot read'),
+            ('invalid JSON', b'{"schema":}', 'invalid JSON'),
+            ('duplicate key', b'{"defaults":{"repository":{},"repository":{}}}',
+             'duplicate declaration key: repository'),
+            ('invalid schema', b'{"schema":2}', 'unsupported settings declaration schema'),
+        )
+        for name, content, message in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                path = root / '.github/settings-declaration.json'
+                path.parent.mkdir()
+                if content is not None:
+                    path.write_bytes(content)
+                with self.assertRaises(ValueError) as failure:
+                    settings.load_declaration(root)
+                self.assertIn(str(path), str(failure.exception))
+                self.assertIn(message, str(failure.exception))
 
 
 class SettingsTests(unittest.TestCase):
@@ -160,7 +184,7 @@ class SettingsTests(unittest.TestCase):
         self.declaration['defaults']['workflow_token']['default_workflow_permissions'] = 'write'
         self.assertTrue(any('expected "write"; observed "read"' in line for line in self.check()))
 
-    def test_incomplete_or_duplicate_declarations_are_rejected(self):
+    def test_incomplete_declarations_are_rejected(self):
         for mutation in (lambda d: d.update(repositories={}),
                          lambda d: d.update(defaults=None),
                          lambda d: d['defaults'].pop('repository'),
@@ -171,8 +195,6 @@ class SettingsTests(unittest.TestCase):
             mutation(value)
             with self.assertRaises(ValueError):
                 settings.validate_declaration(value)
-        with self.assertRaisesRegex(ValueError, 'duplicate'):
-            json.loads('{"schema":1,"schema":1}', object_pairs_hook=settings.unique_object)
 
     def test_paginated_inventory_covers_every_member_and_reports_undeclared_repos(self):
         def get(path, **kwargs):

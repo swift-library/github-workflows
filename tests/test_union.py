@@ -74,14 +74,14 @@ class SplitOrganizationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=parent) as directory:
             declaration_root = Path(directory) / 'declaration'
             catalog_root = Path(directory) / 'catalog'
-            declaration_root.mkdir()
+            declaration_path = declaration_root / '.github/settings-declaration.json'
+            declaration_path.parent.mkdir(parents=True)
             (catalog_root / 'profile').mkdir(parents=True)
             declaration = checks.settings.load_declaration(ROOT / 'fixtures/organization')
             expected = copy.deepcopy(declaration)
             declaration['repositories']['other-org/core'] = copy.deepcopy(
                 declaration['repositories']['example-org/core'])
-            (declaration_root / 'MAINTENANCE.md').write_text(
-                '<!-- settings-declaration -->\n```json\n' + json.dumps(declaration) + '\n```\n')
+            declaration_path.write_text(json.dumps(declaration))
             catalog = committed_catalog()
             (catalog_root / 'profile/catalog.json').write_text(json.dumps(catalog))
             live = [{'name': item['name'], 'description': item['about'],
@@ -108,8 +108,7 @@ class SplitOrganizationTests(unittest.TestCase):
 
             only_other = copy.deepcopy(declaration)
             only_other['repositories'] = {'other-org/core': declaration['repositories']['other-org/core']}
-            (declaration_root / 'MAINTENANCE.md').write_text(
-                '<!-- settings-declaration -->\n```json\n' + json.dumps(only_other) + '\n```\n')
+            declaration_path.write_text(json.dumps(only_other))
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
                     patch.object(checks, 'fetch_repositories', return_value=live), \
                     patch.object(checks.settings, 'check_online', return_value=[]) as online:

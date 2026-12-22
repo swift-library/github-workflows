@@ -94,6 +94,29 @@ GUIDE = generator("guide", {"Docs/Guide.md": "Guide.md"})
 MARK = generator("mark", {"Assets/Mark.txt": "logo/mark.txt"})
 
 
+class CompositionDeclarationFileTests(unittest.TestCase):
+    def test_invalid_composition_files_report_path_and_cause(self):
+        cases = (
+            ("missing file", None, "cannot read"),
+            ("invalid UTF-8", b"\xff", "cannot read"),
+            ("invalid JSON", b'{"schema":}', "invalid JSON"),
+            ("duplicate key", b'{"generators":[{"files":{},"files":{}}]}', "duplicate key 'files'"),
+            ("invalid schema", b'{"schema":2,"template":"example/template","generators":[]}',
+             "expected schema 1 with template and generators"),
+        )
+        for name, content, message in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                path = root / ".github/template-composition.json"
+                path.parent.mkdir()
+                if content is not None:
+                    path.write_bytes(content)
+                with self.assertRaises(publisher.PublishError) as failure:
+                    publisher.load_composition(root)
+                self.assertIn(str(path), str(failure.exception))
+                self.assertIn(message, str(failure.exception))
+
+
 class PublishTemplateTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -167,8 +190,7 @@ class PublishTemplateTests(unittest.TestCase):
 
     def declare(self, value, *, design="design 1"):
         files = {
-            "MAINTENANCE.md": "# Maintenance\n\n<!-- template-composition -->\n```json\n"
-            + json.dumps(value, indent=2) + "\n```\n",
+            ".github/template-composition.json": json.dumps(value, indent=2) + "\n",
             "DESIGN.md": design + "\n",
         }
         if hasattr(self, "declaration"):
@@ -432,12 +454,6 @@ class PublishTemplateTests(unittest.TestCase):
                 with self.assertRaises(publisher.PublishError):
                     publisher.validate_composition(value)
         publisher.validate_composition(composition(GUIDE, MARK))
-
-    def test_duplicate_json_key_is_rejected(self):
-        maintenance = self.declaration / "MAINTENANCE.md"
-        maintenance.write_text(maintenance.read_text().replace('"schema": 1,', '"schema": 1,\n  "schema": 1,'))
-        with self.assertRaisesRegex(publisher.PublishError, "duplicate key 'schema'"):
-            publisher.load_composition(self.declaration)
 
 
 if __name__ == "__main__":

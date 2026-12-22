@@ -17,7 +17,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import github_env
 
 
-BLOCK = re.compile(r"<!-- template-composition -->\s*```json\n(.*?)\n```", re.S)
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 RELEASE = re.compile(r"v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
 PLACEHOLDER = re.compile(r"\{([a-z]+)\}")
@@ -32,7 +31,7 @@ def unique_object(pairs):
     result = {}
     for key, value in pairs:
         if key in result:
-            raise PublishError(f"template composition: duplicate key {key!r}")
+            raise PublishError(f"duplicate key {key!r}")
         result[key] = value
     return result
 
@@ -88,18 +87,18 @@ def validate_composition(value):
 
 
 def load_composition(root):
+    path = root / ".github/template-composition.json"
     try:
-        text = (root / "MAINTENANCE.md").read_text(encoding="utf-8")
-    except OSError as error:
-        raise PublishError(f"{root}: cannot read MAINTENANCE.md: {error}") from error
-    blocks = BLOCK.findall(text)
-    if len(blocks) != 1:
-        raise PublishError("MAINTENANCE.md must contain one template-composition JSON block")
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise PublishError(f"cannot read {path}: {error}") from error
     try:
-        value = json.loads(blocks[0], object_pairs_hook=unique_object)
-    except ValueError as error:
-        raise PublishError(f"template composition: {error}") from error
-    validate_composition(value)
+        value = json.loads(text, object_pairs_hook=unique_object)
+        validate_composition(value)
+    except json.JSONDecodeError as error:
+        raise PublishError(f"{path}: invalid JSON: {error}") from error
+    except (PublishError, ValueError) as error:
+        raise PublishError(f"{path}: {error}") from error
     return value
 
 
@@ -414,7 +413,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--declaration", type=Path, required=True,
-        help="checkout of the repository whose MAINTENANCE.md declares the template composition",
+        help="checkout of the repository containing .github/template-composition.json",
     )
     parser.add_argument("--template", type=Path, required=True, help="checkout of the template repository")
     parser.add_argument(
