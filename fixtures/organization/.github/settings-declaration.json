@@ -77,7 +77,7 @@
   "repositories": {
     "example-org/.github": {
       "default_branch": "master",
-      "description": "Organization profile, brand and shared standards for agents-tools.",
+      "description": "Organization profile, brand and shared standards for kagome-sh.",
       "topics": [],
       "required_checks": [
         "policy / policy",
@@ -145,7 +145,7 @@
       ],
       "release_tag_patterns": []
     },
-    "example-org/agents-tools.github.io": {
+    "example-org/kagome-sh.github.io": {
       "default_branch": "master",
       "description": "Source for the agents website.",
       "topics": [],

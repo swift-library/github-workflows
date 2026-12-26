@@ -172,8 +172,8 @@ Each `catalog-*` input defaults to its corresponding `declaration-*` input.
 Both resolved revisions must be full commit SHAs. Only declaration members in
 the requested organization are checked; members in other organizations are ignored.
 
-`swift-library` and `agents-tools` use their own `.github` repository for both
-inputs. `skill-cli` uses a pinned `agents-tools/.github` declaration and its own
+`swift-library` and `kagome-sh` use their own `.github` repository for both
+inputs. `skill-cli` uses a pinned `kagome-sh/.github` declaration and its own
 catalog at the commit under test:
 
 ```yaml
@@ -181,10 +181,10 @@ jobs:
   organization:
     permissions:
       contents: read
-    uses: agents-tools/github-workflows/.github/workflows/organization.yml@<full-sha> # vX.Y.Z
+    uses: kagome-sh/github-workflows/.github/workflows/organization.yml@<full-sha> # vX.Y.Z
     with:
       organization: skill-cli
-      declaration-repository: agents-tools/.github
+      declaration-repository: kagome-sh/.github
       declaration-revision: <full-declaration-sha>
       catalog-repository: skill-cli/.github
       catalog-revision: ${{ github.sha }}
@@ -261,7 +261,7 @@ The checkout uses GitHub's
 [`job.workflow_repository` and `job.workflow_sha`](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)
 to select the repository and exact commit defining each job. The same workflow
 files work from `swift-library/github-workflows` and
-`agents-tools/github-workflows`. Validation requires `actions: read` to retrieve
+`kagome-sh/github-workflows`. Validation requires `actions: read` to retrieve
 compiler-version artifacts for the aggregate check.
 
 ## Terminal demo

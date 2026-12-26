@@ -25,14 +25,11 @@ PRIVATE_PATH = re.compile(r"/(?:Users|home)/[^/\s]+/|[.]workspace/")
 PRODUCT = re.compile(r"\b(ChatGPT|Codex|Cursor|Claude)\b", re.I)
 PRODUCT_TERMS = frozenset({"chatgpt", "codex", "cursor", "claude"})
 TOOL_ATTRIBUTION = re.compile(r"Generated" r" with|cursor\.com|anthropic\.com|claude\.ai|openai\.com", re.I)
-# The agents CLI's committed declaration and lock name agent IDs such as codex;
-# instruction units under .agent/instructions/ are tracked repository guidance.
-AGENT_STATE_FILES = {".agent/agents.yaml", ".agent/agents.resolved"}
-AGENT_INSTRUCTIONS = ".agent/instructions/"
+FACET_FILES = {"facet.yaml", "facet.lock"}
+FACET_STATE_DIR = Path(".agents/.facet")
 PRODUCT_TERM_EXEMPT_PREFIXES = (
     "skills/",
     "plugins/",
-    ".agent/",
     ".agents/",
     ".claude-plugin/",
     ".codex/",
@@ -41,20 +38,15 @@ PRODUCT_TERM_EXEMPT_PREFIXES = (
 
 
 def private_execution_file(file):
-    name = file.as_posix()
-    if name in AGENT_STATE_FILES:
-        return False
-    if name.startswith(AGENT_INSTRUCTIONS):
-        # Private state nested under the units stays private.
-        file = Path(name[len(AGENT_INSTRUCTIONS):])
     return (any(part in {".agent", ".workspace"} for part in file.parts)
+            or file.is_relative_to(FACET_STATE_DIR) or file.name == "facet.local.yaml"
             or file.name == "PLANS.md" or file.name.endswith(".plan.md"))
 
 
 def allows_product_terms(file):
     """Documentation, skills and agent configuration may mention AI product names."""
     name = file.as_posix()
-    if name in AGENT_STATE_FILES:
+    if name in FACET_FILES:
         return True
     if file.suffix.lower() in {".md", ".markdown"}:
         return True

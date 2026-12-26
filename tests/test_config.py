@@ -423,7 +423,7 @@ class PathSelectionTests(unittest.TestCase):
     def test_doc_only_change_skips_all_build_and_test_jobs(self):
         selected, reason = config.select_jobs(
             self.declared,
-            changed_paths=['README.md', 'CHANGELOG.md', 'Documentation/Guide.md', 'Documentation/Assets/logo.svg', '.agent/instructions/a.md'],
+            changed_paths=['README.md', 'CHANGELOG.md', 'Documentation/Guide.md', 'Documentation/Assets/logo.svg', '.agents/instructions/a.md', 'facet.yaml', 'facet.lock'],
             event_name='pull_request',
         )
         self.assertEqual(selected, [])

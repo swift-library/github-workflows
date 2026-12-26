@@ -107,7 +107,7 @@ def is_doc_only_path(path):
     normalized = normalize_repo_path(path)
     if normalized in DOC_ONLY_ROOT_FILES:
         return True
-    if normalized.startswith('.agent/') or normalized.startswith('Documentation/Assets/'):
+    if normalized in {'facet.yaml', 'facet.lock'} or normalized.startswith(('.agent/', '.agents/', 'Documentation/Assets/')):
         return True
     parts = Path(normalized).parts
     if normalized.startswith('Documentation/') and normalized.endswith('.md') and not any(part.endswith('.docc') for part in parts):

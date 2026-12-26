@@ -318,32 +318,35 @@ class GitRangeTests(unittest.TestCase):
             self.assertTrue(any(reason in finding for finding in findings), reason)
 
     def test_agents_instruction_files_are_tracked_and_other_agent_files_stay_private(self):
-        (self.root / '.agent/instructions/shared').mkdir(parents=True)
-        (self.root / '.agent/instructions/shared/route.md').write_text('---\ndescription: Route changes.\n---\n## Route\n')
-        (self.root / '.agent/agents.yaml').write_text(
+        (self.root / '.agents/instructions/shared').mkdir(parents=True)
+        (self.root / '.agents/instructions/shared/route.md').write_text('---\ndescription: Route changes.\n---\n## Route\n')
+        (self.root / 'facet.yaml').write_text(
             'instructions:\n  agents:\n    - clau' 'de-code\n    - co' 'dex\n'
         )
-        (self.root / '.agent/agents.resolved').write_text('{"instructions": {"chatgpt": {}}}\n')
+        (self.root / 'facet.lock').write_text('{"instructions": {"chatgpt": {}}}\n')
         head = self.commit('docs: declare agent instructions')
         self.assertEqual(policy.check(self.event(head, 'docs: declare agent instructions'), 'pull_request'), [])
-        (self.root / '.agent/plans').mkdir()
+        (self.root / '.agent/plans').mkdir(parents=True)
         (self.root / '.agent/plans/task.md').write_text('plan\n')
         (self.root / '.agent/cache').mkdir()
         (self.root / '.agent/cache/state').write_text('state\n')
-        private = ('.agent/instructions/shared/.agent/cache/state', '.agent/instructions/.work' + 'space/notes.md',
-                   '.agent/instructions/PLANS.md', '.agent/agents.json', 'plugin/.agent/agents.yaml',
+        private = ('.agents/instructions/shared/.agent/cache/state', '.agents/instructions/.work' + 'space/notes.md',
+                   '.agents/instructions/PLANS.md',
+                   'facet.local.yaml', '.agents/.facet/cache/state', '.agent/agents.json', 'plugin/.agent/agents.yaml',
                    '.agent/agents.yaml.bak')
         for path in private:
             (self.root / path).parent.mkdir(parents=True, exist_ok=True)
             (self.root / path).write_text('state\n')
+        private = ('.agent/plans/task.md', '.agent/cache/state', *private)
+        self.git('add', '--force', '--', *private)
         head = self.commit('docs: add private state')
         findings = policy.check(self.event(head, 'docs: add private state'), 'pull_request')
-        for path in ('.agent/plans/task.md', '.agent/cache/state', *private):
+        for path in private:
             self.assertIn(f'{path}: private execution file', findings)
 
     def test_position_scoped_product_terms_and_forbidden_hosts(self):
-        (self.root / '.agent/instructions').mkdir(parents=True)
-        (self.root / '.agent/instructions/guide.md').write_text('# Guide\n\nAsk Codex and Claude.\n')
+        (self.root / '.agents/instructions').mkdir(parents=True)
+        (self.root / '.agents/instructions/guide.md').write_text('# Guide\n\nAsk Codex and Claude.\n')
         (self.root / 'README.md').write_text('# Demo\n\nWorks with Cursor and ChatGPT.\n')
         (self.root / 'skills/demo').mkdir(parents=True)
         (self.root / 'skills/demo/helper.py').write_text('NAME = "Claude"\n')
